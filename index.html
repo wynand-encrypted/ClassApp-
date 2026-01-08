@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ClassApp v14 Connected</title>
+    <style>
+        :root { --primary: #4f46e5; --bg: #f3f4f6; --text: #1f2937; }
+        body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; }
+        .screen { display: none; max-width: 600px; margin: 0 auto; padding-bottom: 50px; }
+        .active { display: block; animation: fadein 0.3s; }
+        @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+        .card { background: white; padding: 20px; border-radius: 16px; margin-bottom: 15px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
+        .btn { width: 100%; padding: 15px; margin-bottom: 10px; border: none; border-radius: 12px; font-size: 16px; font-weight: 600; cursor: pointer; transition: transform 0.1s; }
+        .btn:active { transform: scale(0.98); }
+        .btn-primary { background: var(--primary); color: white; }
+        .btn-outline { background: white; border: 2px solid #e5e7eb; color: var(--text); }
+        .btn-dark { background: #333; color: white; }
+        .btn-xs { padding: 5px 10px; font-size: 12px; width: auto; margin: 0; }
+        .btn-danger { background: #fee2e2; color: #991b1b; }
+        input, select, textarea { width: 100%; padding: 14px; margin-bottom: 10px; border: 2px solid #e5e7eb; border-radius: 12px; box-sizing: border-box; font-size: 16px; }
+        .action-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+        .action-card { background: white; padding: 15px; text-align: center; border-radius: 12px; border-bottom: 4px solid #ddd; cursor: pointer; }
+        .ac-green { border-color: #22c55e; } .ac-red { border-color: #ef4444; }
+        .score-badge { width: 45px; height: 45px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 18px; }
+        .bg-green { background: #22c55e; } .bg-red { background: #ef4444; } .bg-gray { background: #9ca3af; }
+        
+        /* SYNC SPINNER */
+        #sync-status { position: fixed; bottom: 20px; right: 20px; background: #333; color: white; padding: 10px 20px; border-radius: 50px; font-size: 12px; display: none; box-shadow: 0 4px 10px rgba(0,0,0,0.3); }
+
+        @media print {
+            body { background: white; padding: 0; }
+            .screen, .btn, .card, #sync-status { box-shadow: none; border: none; }
+            #screen-report { display: block !important; }
+            .no-print { display: none !important; }
+            .card { border: 1px solid #ccc; margin-bottom: 20px; page-break-inside: avoid; }
+        }
+        .print-only { display: none; }
+    </style>
+
+    <script>
+        // *** CLOUD URL INSERTED HERE ***
+        const CLOUD_URL = "https://script.google.com/macros/s/AKfycbxuwvUNZwzSrYOzaJPMJpO244a-Mm7MzdN4jokWpazTnyxHSMg8VmFQiPF_bbNCgcBMVA/exec"; 
+
+        const STORAGE_KEY = 'ClassApp_v5_Auth';
+        window.onerror = function(msg, url, line) { alert("⚠️ Error: " + msg + "\nLine: " + line); };
+
+        const BEHAVIORS = {
+            pos: [ {l:'Following Rules', i:'📜'}, {l:'Helping', i:'🤝'}, {l:'Kindness', i:'❤️'}, {l:'Manners', i:'🗣️'}, {l:'Respect', i:'🫡'}, {l:'Christian Values', i:'✝️'}, {l:'Brave', i:'🦁'}, {l:'Hard-working', i:'🐝'}, {l:'Staying on Task', i:'🎯'}, {l:'Taking Initiative', i:'🚀'} ],
+            neg: [ {l:'Hitting', i:'👊'}, {l:'Disrespectful', i:'😠'}, {l:'Running on Pavement', i:'🏃'}, {l:'Talking (Assembly)', i:'🤐'}, {l:'Disruptive in Class', i:'📢'}, {l:'Crosstalk', i:'👥'}, {l:'Arguing', i:'😤'}, {l:'Throwing Objects', i:'☄️'}, {l:'Bad Language', i:'🤬'}, {l:'Not Following Instructions', i:'🚫'} ]
+        };
+
+        var app = {
+            data: { students: [], lastWeekId: "", teacher: null },
+            activeId: null,
+
+            init: function() {
+                // 1. Load Local first (Instant load)
+                const saved = localStorage.getItem(STORAGE_KEY);
+                if (saved) app.data = JSON.parse(saved);
+                
+                // 2. Try to Sync from Cloud
+                if(CLOUD_URL) {
+                    app.showSync("☁️ Syncing...");
+                    fetch(CLOUD_URL)
+                    .then(r => r.json())
+                    .then(cloudData => {
+                        if(cloudData && cloudData.teacher) { // Valid data check
+                            app.data = cloudData;
+                            localStorage.setItem(STORAGE_KEY, JSON.stringify(app.data)); // Update local
+                            app.checkWeeklyReset(); // Check reset logic
+                            app.renderList(); // Refresh UI
+                            app.showSync("✅ Synced");
+                            setTimeout(() => document.getElementById('sync-status').style.display='none', 2000);
+                        } else {
+                             app.showSync("⚠️ Cloud Ready");
+                        }
+                    })
+                    .catch(e => {
+                        console.error(e);
+                        app.showSync("⚠️ Offline Mode");
+                        app.checkWeeklyReset();
+                    });
+                } else {
+                    app.checkWeeklyReset();
+                }
+            },
+
+            save: function() {
+                // 1. Save Local
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(app.data));
+                
+                // 2. Save Cloud
+                if(CLOUD_URL) {
+                    app.showSync("☁️ Saving...");
+                    fetch(CLOUD_URL, {
+                        method: 'POST',
+                        mode: 'no-cors', // Important for Google Script
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(app.data)
+                    }).then(() => {
+                        app.showSync("✅ Saved to Cloud");
+                        setTimeout(() => document.getElementById('sync-status').style.display='none', 2000);
+                    }).catch(e => app.showSync("⚠️ Save Error"));
+                }
+            },
+
+            showSync: function(msg) {
+                const el = document.getElementById('sync-status');
+                el.style.display = 'block';
+                el.innerText = msg;
+            },
+
+            show: function(id) {
+                document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+                document.getElementById(id).classList.add('active');
+            },
+
+            // AUTH
+            checkTeacherAuth: function() { (!app.data.teacher) ? app.show('screen-setup') : app.show('screen-login'); },
+            createAccount: function() {
+                const e = document.getElementById('setup-email').value.trim();
+                const p = document.getElementById('setup-pass').value.trim();
+                const s = document.getElementById('setup-secret').value.trim();
+                if(!e || !p || !s) return alert("Please fill all fields");
+                app.data.teacher = { email: e, pass: p, secret: s };
+                app.save(); app.show('screen-login');
+            },
+            attemptLogin: function() {
+                const e = document.getElementById('login-email').value.trim();
+                const p = document.getElementById('login-pass').value.trim();
+                if (app.data.teacher && app.data.teacher.email === e && app.data.teacher.pass === p) {
+                    document.getElementById('login-email').value = ''; document.getElementById('login-pass').value = '';
+                    app.renderList(); app.show('screen-dashboard');
+                } else { alert("Incorrect Email or Password"); }
+            },
+            resetPassword: function() {
+                const e = document.getElementById('rec-email').value.trim();
+                const s = document.getElementById('rec-secret').value.trim();
+                const np = document.getElementById('rec-new-pass').value.trim();
+                if(app.data.teacher && app.data.teacher.email === e && app.data.teacher.secret === s) {
+                    app.data.teacher.pass = np; app.save(); alert("Password Reset!"); app.show('screen-login');
+                } else { alert("Incorrect details"); }
+            },
+
+            // TEACHER
+            addStudent: function() {
+                const name = document.getElementById('newStudentName').value.trim();
+                if(!name) return;
+                const pin = Math.floor(1000 + Math.random() * 9000).toString();
+                app.data.students.push({ id: Date.now(), name: name, pin: pin, history: [], archives: [], note: "" });
+                document.getElementById('newStudentName').value = '';
+                app.save(); app.renderList(); alert("Added " + name + "\nPIN: " + pin);
+            },
+            deleteStudent: function(id, e) {
+                if(e) e.stopPropagation();
+                if(confirm("Delete student and history?")) {
+                    app.data.students = app.data.students.filter(s => s.id !== id);
+                    app.save(); app.renderList();
+                }
+            },
+            renderList: function() {
+                const list = document.getElementById('student-list');
+                list.innerHTML = "";
+                app.data.students.forEach(s => {
+                    const score = s.history.reduce((a, b) => a + b.val, 0);
+                    const color = score > 0 ? 'bg-green' : (score < 0 ? 'bg-red' : 'bg-gray');
+                    const div = document.createElement('div');
+                    div.className = "card";
+                    div.style.display = "flex"; div.style.justifyContent="space-between"; div.style.alignItems="center";
+                    div.innerHTML = `
+                        <div onclick="app.openGrading(${s.id})" style="flex-grow:1; cursor:pointer;">
+                            <b>${s.name}</b><br><small style="color:#666">PIN: ${s.pin}</small>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:10px;">
+                            <div class="score-badge ${color}">${score}</div>
+                            <button class="btn btn-danger btn-xs" onclick="app.deleteStudent(${s.id}, event)">Del</button>
+                        </div>`;
+                    list.appendChild(div);
+                });
+            },
+            openGrading: function(id) {
+                app.activeId = id;
+                const s = app.data.students.find(x => x.id === id);
+                document.getElementById('t-st-name').innerText = s.name;
+                document.getElementById('t-note-input').value = s.note || "";
+                app.renderGrid('pos', 'pos-grid'); app.renderGrid('neg', 'neg-grid');
+                app.renderHistory(s.history, 't-log-list', true);
+                app.show('screen-grading');
+            },
+            saveNote: function() {
+                const s = app.data.students.find(x => x.id === app.activeId);
+                s.note = document.getElementById('t-note-input').value;
+                app.save(); alert("Note Saved");
+            },
+            addPoint: function(type, label) {
+                const s = app.data.students.find(x => x.id === app.activeId);
+                const val = type === 'pos' ? 1 : -1;
+                const now = new Date();
+                const dateStr = now.toLocaleDateString('en-US', {weekday:'short'}) + " " + now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+                s.history.unshift({ label: label, val: val, date: dateStr, ts: now.getTime(), iso: now.toISOString() });
+                app.save(); app.renderHistory(s.history, 't-log-list', true);
+            },
+            deleteLog: function(index) {
+                const s = app.data.students.find(x => x.id === app.activeId);
+                if(confirm("Remove this point?")) {
+                    s.history.splice(index, 1);
+                    app.save(); app.renderHistory(s.history, 't-log-list', true);
+                }
+            },
+            renderHistory: function(hist, elId, allowDelete) {
+                const el = document.getElementById(elId);
+                if(!hist.length) { el.innerHTML = "<div style='text-align:center; color:#999'>No activity this week.</div>"; return; }
+                el.innerHTML = hist.map((h, index) => 
+                    `<div style="border-bottom:1px solid #eee; padding:10px 0; display:flex; justify-content:space-between; align-items:center;">
+                        <div><span style="font-weight:600; color:${h.val>0?'#16a34a':'#dc2626'}">${h.val>0?'+':'-'} ${h.label}</span><br><span style="color:#999; font-size:12px;">${h.date}</span></div>
+                        ${allowDelete ? `<button class="btn btn-outline btn-xs" style="color:red; border-color:#eee;" onclick="app.deleteLog(${index})">✕</button>` : ''}
+                    </div>`
+                ).join('');
+            },
+            renderGrid: function(type, elId) {
+                const list = BEHAVIORS[type];
+                const el = document.getElementById(elId);
+                el.innerHTML = list.map(b => 
+                    `<div class="action-card ${type==='pos'?'ac-green':'ac-red'}" onclick="app.addPoint('${type}', '${b.l}')">
+                        <div style="font-size:24px">${b.i}</div>
+                        <div style="font-weight:600; font-size:12px;">${b.l}</div>
+                    </div>`
+                ).join('');
+            },
+
+            // REPORTS
+            prepReport: function() {
+                const sel = document.getElementById('rep-student');
+                sel.innerHTML = '<option value="">Select Student...</option>';
+                app.data.students.forEach(s => { sel.innerHTML += `<option value="${s.id}">${s.name}</option>`; });
+                app.show('screen-report-setup');
+            },
+            generateReport: function() {
+                const id = parseInt(document.getElementById('rep-student').value);
+                const monthInput = document.getElementById('rep-month').value; 
+                if(!id || !monthInput) return alert("Select student and month.");
+                const s = app.data.students.find(x => x.id === id);
+                let allLogs = [...s.history];
+                if(s.archives) { s.archives.forEach(arch => { if(arch.history) allLogs = allLogs.concat(arch.history); }); }
+                const monthLogs = allLogs.filter(h => h.iso && h.iso.startsWith(monthInput));
+                let stats = {}; let notes = []; let totalScore = 0;
+                monthLogs.forEach(h => { if(!stats[h.label]) stats[h.label] = 0; stats[h.label]++; totalScore += h.val; });
+                if(s.archives) { s.archives.forEach(a => { if(a.note) notes.push({date: a.dateSaved, text: a.note}); }); }
+                if(s.note) notes.push({date: "Current Week", text: s.note});
+                
+                document.getElementById('rep-display-name').innerText = s.name;
+                document.getElementById('rep-display-date').innerText = "Report: " + monthInput;
+                document.getElementById('rep-total-score').innerText = totalScore;
+                let statHTML = '<table style="width:100%; border-collapse:collapse; margin-bottom:20px;"><tr><th style="text-align:left; border-bottom:2px solid #ddd;">Behavior</th><th style="text-align:right; border-bottom:2px solid #ddd;">Count</th></tr>';
+                for (const [key, val] of Object.entries(stats)) { statHTML += `<tr><td style="padding:8px; border-bottom:1px solid #eee;">${key}</td><td style="text-align:right; padding:8px; border-bottom:1px solid #eee;">${val}</td></tr>`; }
+                statHTML += '</table>';
+                document.getElementById('rep-stats-area').innerHTML = statHTML;
+                let notesHTML = '';
+                notes.forEach(n => { notesHTML += `<div style="background:#fffbeb; padding:10px; margin-bottom:10px; border:1px solid #ddd;"><b>${n.date}:</b> ${n.text}</div>`; });
+                document.getElementById('rep-notes-area').innerHTML = notesHTML || "No notes recorded.";
+                app.show('screen-report');
+            },
+            printReport: function() { window.print(); },
+
+            // PARENT
+            prepParentLogin: function() {
+                const sel = document.getElementById('p-login-select');
+                sel.innerHTML = '<option value="">Select Child...</option>';
+                app.data.students.forEach(s => { sel.innerHTML += `<option value="${s.id}">${s.name}</option>`; });
+                app.show('screen-parent-login');
+            },
+            attemptParentLogin: function() {
+                const id = parseInt(document.getElementById('p-login-select').value);
+                const pin = document.getElementById('p-login-pin').value.trim();
+                const s = app.data.students.find(x => x.id === id);
+                if(s && s.pin === pin) app.openParentView(s);
+                else alert("Incorrect Child PIN");
+            },
+            openParentView: function(s) {
+                document.getElementById('p-view-name').innerText = s.name;
+                const score = s.history.reduce((a,b)=>a+b.val,0);
+                const b = document.getElementById('p-score-bubble');
+                b.innerText = score;
+                b.className = `score-badge ${score>0?'bg-green':(score<0?'bg-red':'bg-gray')}`;
+                const negs = s.history.filter(h=>h.val<0).length;
+                const pos = s.history.filter(h=>h.val>0).length;
+                document.getElementById('alert-bad').style.display = negs >= 5 ? 'block' : 'none';
+                document.getElementById('alert-good').style.display = pos >= 10 ? 'block' : 'none';
+                if(s.note) { document.getElementById('p-note-area').style.display = 'block'; document.getElementById('p-note-text').innerText = s.note; }
+                else document.getElementById('p-note-area').style.display = 'none';
+                app.renderHistory(s.history, 'p-log-list', false);
+                app.show('screen-parent-view');
+            },
+            logout: function() { app.activeId = null; app.show('screen-start'); },
+
+            // RESET
+            checkWeeklyReset: function() {
+                const d = new Date();
+                const weekNum = Math.ceil((((d - new Date(d.getFullYear(),0,1)) / 86400000) + new Date(d.getFullYear(),0,1).getDay()+1)/7);
+                const currentWeekId = d.getFullYear() + "-W" + weekNum;
+                if (!app.data.lastWeekId) { app.data.lastWeekId = currentWeekId; app.save(); return; }
+                if (app.data.lastWeekId !== currentWeekId) {
+                    alert("📅 New Week Detected! Archiving last week...");
+                    app.data.students.forEach(s => { 
+                        if(s.history.length > 0 || s.note) {
+                            if(!s.archives) s.archives = [];
+                            s.archives.unshift({ weekId: app.data.lastWeekId, dateSaved: new Date().toLocaleDateString(), history: [...s.history], note: s.note || "" });
+                        }
+                        s.history = []; s.note = ""; 
+                    });
+                    app.data.lastWeekId = currentWeekId; app.save();
+                }
+            }
+        };
+
+        window.onload = function() { app.init(); };
+    </script>
+</head>
+<body>
+
+<div id="sync-status"></div>
+
+<div id="screen-start" class="screen active">
+    <div style="text-align:center; padding: 40px 0;">
+        <div style="font-size: 50px;">☁️</div>
+        <h1>ClassApp</h1>
+        <p>Pro Version 14 (Cloud)</p>
+    </div>
+    <div class="card">
+        <button class="btn btn-primary" onclick="app.checkTeacherAuth()">👩‍🏫 Teacher Access</button>
+        <button class="btn btn-outline" onclick="app.prepParentLogin()">👨‍👩‍👧 Parent Access</button>
+    </div>
+</div>
+
+<div id="screen-setup" class="screen">
+    <h2>Setup Teacher Profile</h2>
+    <div class="card">
+        <label>Email:</label><input type="email" id="setup-email" placeholder="email@school.com">
+        <label>Password:</label><input type="password" id="setup-pass" placeholder="Password">
+        <label>Secret Word:</label><input type="text" id="setup-secret" placeholder="Recovery Code">
+        <button class="btn btn-primary" onclick="app.createAccount()">Create Account</button>
+    </div>
+</div>
+
+<div id="screen-login" class="screen">
+    <button class="btn btn-outline" style="width:auto; padding:5px 15px;" onclick="app.show('screen-start')">← Back</button>
+    <h2>Teacher Login</h2>
+    <div class="card">
+        <input type="email" id="login-email" placeholder="Email">
+        <input type="password" id="login-pass" placeholder="Password">
+        <button class="btn btn-primary" onclick="app.attemptLogin()">Login</button>
+        <div style="text-align:center; margin-top:10px; color:#666; font-size:12px; cursor:pointer;" onclick="app.resetPassword()">Forgot Password?</div>
+    </div>
+</div>
+
+<div id="screen-dashboard" class="screen">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+        <h2>My Class</h2>
+        <div>
+            <button class="btn btn-dark" style="width:auto; padding:8px 12px;" onclick="app.prepReport()">📊 Reports</button>
+            <button class="btn btn-outline" style="width:auto; padding:8px 12px;" onclick="app.logout()">Logout</button>
+        </div>
+    </div>
+    <div class="card">
+        <input type="text" id="newStudentName" placeholder="New student name...">
+        <button class="btn btn-primary" onclick="app.addStudent()">Add Student</button>
+    </div>
+    <div id="student-list"></div>
+</div>
+
+<div id="screen-grading" class="screen">
+    <button class="btn btn-outline" style="width:auto;" onclick="app.show('screen-dashboard')">← Back</button>
+    <h2 id="t-st-name">Student</h2>
+    <div class="card">
+        <label>Weekly Note:</label>
+        <textarea id="t-note-input" rows="2" placeholder="Message for parents..."></textarea>
+        <button class="btn btn-primary" onclick="app.saveNote()">Save Note</button>
+    </div>
+    <h4 style="color:#22c55e;">Good (+1)</h4><div class="action-grid" id="pos-grid"></div>
+    <h4 style="color:#ef4444; margin-top:20px;">Bad (-1)</h4><div class="action-grid" id="neg-grid"></div>
+    <h3>This Week's Log</h3><div id="t-log-list" class="card"></div>
+</div>
+
+<div id="screen-report-setup" class="screen">
+    <button class="btn btn-outline" style="width:auto;" onclick="app.show('screen-dashboard')">← Back</button>
+    <h2>Generate Report</h2>
+    <div class="card">
+        <label>1. Select Student:</label><select id="rep-student"></select>
+        <label>2. Select Month:</label><input type="month" id="rep-month">
+        <button class="btn btn-primary" onclick="app.generateReport()">📄 Generate Report</button>
+    </div>
+</div>
+
+<div id="screen-report" class="screen">
+    <div class="no-print">
+        <button class="btn btn-outline" onclick="app.show('screen-report-setup')">← Back</button>
+        <button class="btn btn-dark" onclick="app.printReport()">🖨️ Print / PDF</button>
+    </div>
+    <div class="card" style="border:2px solid #333; margin-top:20px;">
+        <div style="text-align:center; border-bottom:1px solid #ddd; padding-bottom:15px; margin-bottom:15px;">
+            <h1 style="margin:0;">Behavior Report</h1>
+            <h3 id="rep-display-name" style="margin:5px 0;">Student Name</h3>
+            <div id="rep-display-date" style="color:#666;">Date</div>
+        </div>
+        <div style="display:flex; justify-content:space-between; margin-bottom:20px;">
+            <div class="score-badge bg-gray" style="width:80px; height:80px; font-size:30px;" id="rep-total-score">0</div>
+            <div style="width:70%;"><h4>Statistics</h4><div id="rep-stats-area"></div></div>
+        </div>
+        <h4>Teacher's Notes</h4><div id="rep-notes-area"></div>
+    </div>
+</div>
+
+<div id="screen-parent-login" class="screen">
+    <button class="btn btn-outline" style="width:auto;" onclick="app.show('screen-start')">← Back</button>
+    <h2>Parent Login</h2>
+    <div class="card">
+        <select id="p-login-select"></select>
+        <input type="tel" id="p-login-pin" placeholder="Enter PIN" style="text-align:center;">
+        <button class="btn btn-primary" onclick="app.attemptParentLogin()">Enter Profile</button>
+    </div>
+</div>
+
+<div id="screen-parent-view" class="screen">
+    <div style="display:flex; justify-content:space-between;">
+        <h2>Child Profile</h2>
+        <button class="btn btn-outline" style="width:auto;" onclick="app.logout()">Exit</button>
+    </div>
+    <div class="card" style="text-align:center;">
+        <div id="p-score-bubble" class="score-badge" style="margin:0 auto 10px auto; width:60px; height:60px; font-size:24px;">0</div>
+        <h2 id="p-view-name">Name</h2>
+        <div id="p-note-area" style="background:#fffbeb; padding:15px; border-radius:12px; margin-top:15px; display:none; border:1px solid #fcd34d; text-align:left;">
+            <b>📝 Teacher Note:</b><br><span id="p-note-text"></span>
+        </div>
+    </div>
+    <div id="alert-bad" class="card" style="background:#fef2f2; border:1px solid #fee2e2; color:#991b1b; display:none;">🚫 <b>No Sweets Friday</b><br>5+ Negative Points</div>
+    <div id="alert-good" class="card" style="background:#f0fdf4; border:1px solid #dcfce7; color:#166534; display:none;">🍬 <b>Sweet Reward!</b><br>10+ Positive Points</div>
+    <h3>Activity Log</h3><div id="p-log-list" class="card"></div>
+</div>
+
+</body>
+</html>
